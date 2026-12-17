@@ -123,7 +123,7 @@ Chaque bloc se traite par groupes de 3 à 5 questions. Les réponses alimentent 
 
 ### I. Modules
 
-Pour chaque module du catalogue (section 3) — en particulier le relais de notifications, la passerelle WhatsApp, Immich, Paperless et son export quotidien, la copie hors site S3, l'exposition (domaine, BunkerWeb, certificats) — poser explicitement la question : « Souhaitez-vous ce module ? » en expliquant en une phrase ce qu'il apporte, puis noter la réponse (oui / non / plus tard) dans le fichier de suivi. Ne pas détailler les prérequis avant d'avoir la réponse ; les questions spécifiques du module ne sont posées qu'en cas de réponse « oui » ou « plus tard ».
+Pour chaque module du catalogue (section 3) — en particulier le relais de notifications, la passerelle WhatsApp, Immich, Paperless et son export quotidien, la copie hors site S3, l'exposition (domaine, BunkerWeb, certificats), le test d'intrusion externe — poser explicitement la question : « Souhaitez-vous ce module ? » en expliquant en une phrase ce qu'il apporte, puis noter la réponse (oui / non / plus tard) dans le fichier de suivi. Ne pas détailler les prérequis avant d'avoir la réponse ; les questions spécifiques du module ne sont posées qu'en cas de réponse « oui » ou « plus tard ».
 
 
 ## 3. Catalogue de modules
@@ -475,7 +475,7 @@ Chaque module est décrit par : But ; Composants suggérés ; Prérequis ; Quest
   - **DNS-01** : pendant les premières minutes d'émission du wildcard, le proxy peut servir un certificat auto-signé ; la clé API DNS doit être limitée au strict nécessaire (zone du domaine seulement, droits enregistrements).
   - **Applications particulières** : WebSocket à activer (consoles web type Cockpit, chat), en-têtes d'origine/`X-Forwarded-Proto` à déclarer côté application ; taille maximale d'envoi à relever pour les applis de documents/photos/coffre ; tester les WebSocket en HTTP/1.1 (un test en HTTP/2 échoue à tort).
   - **Services publics** : les isoler (VM/conteneur sans accès au LAN en sortie, pare-feu par conteneur), limitation de débit, filtrage par pays, partie administration en LAN/VPN seulement, sandbox systemd.
-  - Toujours **vérifier depuis l'extérieur**, pas seulement depuis le LAN : c'est le seul test qui compte pour l'exposition.
+  - Toujours **vérifier depuis l'extérieur**, pas seulement depuis le LAN : c'est le seul test qui compte pour l'exposition — voir M18 pour l'automatiser.
 
 ---
 
@@ -519,6 +519,37 @@ Chaque module est décrit par : But ; Composants suggérés ; Prérequis ; Quest
   - Le réveil réseau ne fonctionne que si la machine source est déjà démarrée : ordonner la séquence.
   - Ne pas oublier de surveiller l'état de l'onduleur (batterie, charge).
 
+
+### M18 — Test d'intrusion externe (régulier et automatisé)
+
+- **But** : vérifier **depuis Internet**, comme le ferait un attaquant, ce qui est réellement exposé : ports ouverts, services et versions visibles, certificats, en-têtes, filtres LAN-only effectifs, failles connues — une fois à la mise en service, puis automatiquement chaque mois et après chaque changement d'exposition (M14/M15).
+- **Cadre** : ne tester **que** ses propres adresses et domaines (IP publique du foyer, `*.exemple.fr`). Jamais un tiers, jamais le serveur d'un fournisseur. Tests non destructifs uniquement (pas de déni de service, pas d'exploitation). Un test lancé depuis le LAN ne vaut rien (effet « hairpin ») : il doit partir de l'extérieur.
+- **Composants suggérés** :
+  - **Exécuteur externe** : un workflow **GitHub Actions** planifié dans un dépôt privé (les machines de GitHub sont hors du réseau, gratuites pour cet usage), ou un petit serveur loué à l'heure, ou un téléphone en 4G/5G pour les vérifications manuelles.
+  - **Outils** : `nmap` (ports TCP les plus courants + UDP du VPN, détection de versions), `testssl.sh` (TLS, certificats, protocoles), `nuclei` (modèles de vulnérabilités connues, sévérités moyenne à critique, sans modèles intrusifs), `curl` (codes attendus par adresse : public → 200, LAN + VPN → 403, nom inconnu → connexion fermée), vérification des en-têtes de sécurité.
+  - **Surface publique passive** : journaux de transparence des certificats (crt.sh) pour voir quels noms de sous-domaines sont publics ; DNS public de la zone ; moteurs type Shodan/Censys sur l'IP publique.
+  - Rapport envoyé par le relais de notifications (M4) et archivé dans le dépôt de suivi.
+- **Prérequis** : M15 (exposition) ; liste de référence des noms et du comportement attendu par adresse (fichier versionné `exposition_attendue.yaml` : nom → public / lan_vpn / ferme) ; M4 pour le rapport ; M9 pour consigner les écarts.
+- **Questions spécifiques** :
+  - Quelles adresses et quels noms sont dans le périmètre (et rien d'autre) ?
+  - Accord pour un scan mensuel automatique depuis GitHub Actions (ou autre exécuteur externe) ?
+  - Le pare-feu applicatif doit-il bannir l'exécuteur pendant le test (comportement réel, recommandé) ou faut-il un mode « détection seule » pour voir toute la surface ?
+  - Le fournisseur d'accès interdit-il les scans vers sa propre IP dans ses conditions ? (rarement, mais à vérifier)
+- **Tests d'acceptation** :
+  - Le rapport ne montre **aucun port ouvert hors liste** (typiquement 80/443 et éventuellement le port UDP du VPN).
+  - Chaque nom de `exposition_attendue.yaml` a le comportement attendu ; tout écart fait échouer le workflow et envoie une alerte.
+  - TLS : note A ou mieux, aucun protocole obsolète, certificat valide plus de 15 jours.
+  - Aucune bannière ne révèle logiciel/version (pages d'erreur neutres) ; aucun constat `nuclei` de sévérité élevée ou critique.
+  - La transparence des certificats ne révèle pas de noms internes inattendus (intérêt du wildcard).
+  - Un essai de force brute léger (quelques dizaines de requêtes sur une page de connexion publique) est bien freiné par la limitation de débit.
+- **Pièges connus** :
+  - Le pare-feu applicatif **bannit l'exécuteur** au milieu du test : c'est le comportement souhaité ; ne pas conclure « tout est fermé » sans regarder si le bannissement a eu lieu (consigner l'heure, vérifier les journaux du proxy).
+  - Les adresses IP des exécuteurs GitHub changent à chaque fois : ne pas les mettre en liste blanche.
+  - Des **enregistrements DNS publics pointant vers des IP privées** (parade du piège « DNS IPv6 de la box », M15) révèlent les noms des services internes : c'est un compromis assumé, à consigner dans le DAT.
+  - Les certificats individuels (non wildcard) publient le nom de chaque service dans la transparence des certificats.
+  - Ne jamais mettre de mot de passe ou de clé dans le workflow : seule une clé du relais de notifications, en secret du dépôt, est nécessaire.
+
+---
 
 ## 4. Ordre de déploiement recommandé et justification
 
@@ -674,7 +705,45 @@ Fichier unique `suivi.md`, versionné, mis à jour à chaque question, décision
 - ...
 ```
 
-### 6.3 Liste de contrôle finale (tests à repasser)
+### 6.3 Exemple de workflow de test d'intrusion externe (GitHub Actions, dépôt privé)
+
+```yaml
+# .github/workflows/intrusion-externe.yml — à adapter ; ne cibler QUE ses propres adresses
+name: test-intrusion-externe
+on:
+  schedule: [{cron: "17 4 3 * *"}]   # le 3 de chaque mois, 04:17 UTC
+  workflow_dispatch: {}
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Outils
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nmap
+          git clone --depth 1 https://github.com/drwetter/testssl.sh.git
+          go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
+      - name: Ports et versions
+        run: nmap -Pn -sV --top-ports 1000 -oN nmap.txt "${{ vars.IP_PUBLIQUE }}"
+      - name: TLS
+        run: ./testssl.sh/testssl.sh --quiet --severity MEDIUM --jsonfile tls.json "https://${{ vars.NOM_PUBLIC }}" || true
+      - name: Comportement attendu par nom (public / lan_vpn / ferme)
+        run: python3 verifier_exposition.py exposition_attendue.yaml   # script versionné : curl par nom, codes attendus
+      - name: Vulnérabilités connues
+        run: ~/go/bin/nuclei -u "https://${{ vars.NOM_PUBLIC }}" -severity medium,high,critical -etags intrusive,dos -o nuclei.txt || true
+      - name: Rapport
+        if: always()
+        run: |
+          python3 resumer_rapport.py nmap.txt tls.json nuclei.txt > rapport.txt
+          curl -sf --data-binary @rapport.txt "${{ secrets.URL_RELAIS_NOTIFICATIONS }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: rapport-intrusion, path: "*.txt"}
+```
+Le relais de notifications (M4) doit alors être joignable depuis Internet de façon restreinte (chemin dédié, clé longue, limitation de débit) — ou le rapport est simplement consulté dans GitHub.
+
+### 6.4 Liste de contrôle finale (tests à repasser)
 À exécuter avant de déclarer l'installation terminée ; chaque ligne est cochée avec date et preuve.
 
 **Filet de sécurité**
@@ -709,6 +778,9 @@ Fichier unique `suivi.md`, versionné, mis à jour à chaque question, décision
 - [ ] Interrupteur d'arrêt testé.
 - [ ] Watchdog domotique : autoremédiation graduée testée, escalade vers alerte humaine.
 - [ ] Redémarrage après coupure testé par coupure réelle planifiée ; réveil réseau du NAS opérationnel.
+
+**Test d'intrusion externe**
+- [ ] M18 lancé depuis l'extérieur après le déploiement de l'exposition : aucun port hors liste, comportement attendu par nom, TLS correct, aucun constat élevé/critique.
 
 **Documentation et livrables**
 - [ ] Inventaire final à jour, écarts avec l'inventaire initial listés.

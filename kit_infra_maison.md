@@ -29,6 +29,7 @@ Consignes à Claude Code :
 - Secrets uniquement dans un coffre de mots de passe (Vaultwarden ou équivalent) ; jamais en clair dans un script, un journal, un dépôt git, un document, une variable d'environnement persistée ou une ligne de commande visible dans l'historique.
 - Tout script exécuté en root commence par `set -eu`, teste l'existence et les droits des chemins avant toute écriture, et échoue proprement sans laisser d'état partiel.
 - Tout script et toute configuration sont versionnés dans git ; les commits sont atomiques et message explicite.
+- Le dépôt de l'infrastructure (scripts, base de connaissances, suivi, DAT, schémas) est **privé**. Le DAT, les schémas et l'inventaire ne sont **jamais publiés en public** : ils décrivent adresses, services et faiblesses — une carte pour un attaquant. Une version publique n'existe que si l'humain la demande, **anonymisée** et passée au contrôle anti-fuite (§5.5).
 - Chaque brique déployée a un test d'acceptation qui échoue avant le déploiement et réussit après ; le résultat est consigné.
 - Aucune donnée personnelle (santé, documents, journaux, photos) n'est envoyée à un LLM en ligne sans accord explicite de l'humain ; préférer un LLM local dès qu'il est disponible.
 - Les actions de maintenance (mises à jour, redémarrages, nettoyages) se font la nuit, après les sauvegardes, jamais pendant la fenêtre de sauvegarde.
@@ -125,6 +126,18 @@ Chaque bloc se traite par groupes de 3 à 5 questions. Les réponses alimentent 
 
 Pour chaque module du catalogue (section 3) — en particulier le relais de notifications, la passerelle WhatsApp, Immich, Paperless et son export quotidien, la copie hors site S3, l'exposition (domaine, BunkerWeb, certificats), le test d'intrusion externe — poser explicitement la question : « Souhaitez-vous ce module ? » en expliquant en une phrase ce qu'il apporte, puis noter la réponse (oui / non / plus tard) dans le fichier de suivi. Ne pas détailler les prérequis avant d'avoir la réponse ; les questions spécifiques du module ne sont posées qu'en cas de réponse « oui » ou « plus tard ».
 
+
+### J. Dépôt GitHub et publication
+
+Pourquoi : un dépôt distant garde l'historique des scripts, de la base de connaissances, du suivi et des livrables hors de la maison ; GitHub affiche les schémas Mermaid directement et fournit des exécuteurs externes pour le test d'intrusion (M18).
+
+- Avez-vous un compte GitHub (ou GitLab/Gitea auto-hébergé) ? Sinon, souhaitez-vous en créer un ?
+- Accord pour un dépôt **privé** dédié (ex. `infra-maison`) contenant scripts, configurations sans secret, base de connaissances, fichier de suivi, DAT et schémas ?
+- Qui doit y avoir accès (vous seul, un proche, un ami qui aide) ?
+- Accès de l'assistant : jeton à **droits minimaux** (jeton « fine-grained » limité à ce seul dépôt, droits contenu + actions), stocké dans le coffre (M3), jamais dans un fichier ni dans l'historique du shell. Accord ?
+- Activer la protection contre la publication de secrets (« push protection » / analyse des secrets de GitHub) et un contrôle local avant chaque envoi (`gitleaks` en hook pre-commit) ?
+- GitHub Actions peut-il exécuter le test d'intrusion externe mensuel (M18) depuis ce dépôt privé ?
+- Souhaitez-vous **en plus** une version publique anonymisée (pour partager votre expérience, comme ce kit) ? Si oui, lister ce qui ne doit jamais apparaître : noms, domaine, adresses, fournisseurs, employeur, adresses e-mail.
 
 ## 3. Catalogue de modules
 
@@ -631,7 +644,7 @@ Sommaire imposé, à respecter tel quel :
 14. **Annexes** — inventaires, schémas, références vers la base de connaissances.
 
 ### 5.3 Schémas d'architecture (Mermaid)
-Produire au minimum les cinq schémas suivants, sans secret (pas de mot de passe, clé, jeton ; adresses génériques 192.168.X.Y, exemple.fr) :
+Produire au minimum les cinq schémas suivants, sans secret (pas de mot de passe, clé, jeton). Dans le dépôt **privé**, les vraies adresses et noms sont utiles et autorisés ; dans une éventuelle version publique, ils sont remplacés par des génériques (192.168.X.Y, exemple.fr) :
 
 - **Vue physique** : machines, disques, NAS, onduleur, switches, box, liens.
 - **Vue réseau** : zones LAN / stockage / VPN / Internet, flux autorisés entre zones.
@@ -646,6 +659,12 @@ Chaque schéma est accompagné d'une légende courte et d'un renvoi à la sectio
 - Chaque affirmation technique renvoie à une preuve : sortie de test, date de restauration, entrée de la base de connaissances.
 - Les écarts entre cible et réel sont explicites, avec la décision associée (accepter, corriger, reporter).
 - Les livrables sont versionnés dans git ; le DAT porte un numéro de version et une date.
+
+### 5.5 Publication des livrables
+- Dépôt **privé** : `docs/DAT.md` (schémas Mermaid intégrés, rendus directement par GitHub), `docs/schemas/*.md` si besoin de vues séparées, `README.md` servant d'index (état, liens vers le DAT, la base de connaissances, le suivi), étiquette git `dat-vX.Y` à chaque version validée.
+- Avant chaque envoi : `gitleaks` (ou équivalent) **et** recherche des mots de passe connus du coffre dans les fichiers ajoutés ; tout constat bloque l'envoi.
+- Version publique (seulement si demandée au bloc J) : dépôt **séparé**, généré à partir du privé en remplaçant noms, domaine, adresses, fournisseurs et e-mails par des génériques ; contrôle anti-fuite automatique sur la liste fournie par l'humain + relecture par l'humain avant de rendre le dépôt public. Ne jamais rendre public le dépôt privé lui-même (son historique contient tout).
+- Pas de GitHub Pages pour le DAT : une page publiée est publique.
 
 ## 6. Annexes
 
@@ -783,6 +802,7 @@ Le relais de notifications (M4) doit alors être joignable depuis Internet de fa
 - [ ] M18 lancé depuis l'extérieur après le déploiement de l'exposition : aucun port hors liste, comportement attendu par nom, TLS correct, aucun constat élevé/critique.
 
 **Documentation et livrables**
+- [ ] DAT et schémas poussés dans le dépôt **privé**, étiquette de version posée, contrôle anti-secret passé ; version publique éventuelle anonymisée et relue par l'humain.
 - [ ] Inventaire final à jour, écarts avec l'inventaire initial listés.
 - [ ] DAT complet selon le sommaire imposé, versionné, sans secret.
 - [ ] Cinq schémas Mermaid présents et cohérents avec le DAT.

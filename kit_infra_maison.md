@@ -6,7 +6,7 @@
 > 3. Claude va d'abord **vous interroger** (matériel, NAS, réseau, sauvegardes, notifications, modules souhaités), vous proposer un plan, puis déployer brique par brique avec votre accord.
 > 4. À la toute fin, il **analyse l'installation réelle** et rédige un **DAT** (dossier d'architecture technique) et des **schémas d'architecture**.
 >
-> Ce kit est tiré d'une installation domestique réelle (Proxmox en cluster, NAS, domotique), entièrement anonymisée : les « pièges connus » sont des problèmes vraiment rencontrés. Aucun module n'est obligatoire : Claude vous demandera, entre autres, si vous voulez le relais de notifications, la passerelle WhatsApp, Immich (photos), Paperless (documents) et son export quotidien, la copie hors site S3, les logs centralisés, l'agent de maintenance…
+> Ce kit est tiré d'une installation domestique réelle (Proxmox en cluster, NAS, domotique), entièrement anonymisée : les « pièges connus » sont des problèmes vraiment rencontrés. Aucun module n'est obligatoire : Claude vous demandera, entre autres, si vous voulez le relais de notifications, la passerelle WhatsApp, Immich (photos), Paperless (documents) et son export quotidien, la copie hors site S3, l’exposition sur Internet (domaine, BunkerWeb, certificats), les logs centralisés, l'agent de maintenance…
 
 ## 0. Mode d'emploi
 
@@ -123,7 +123,7 @@ Chaque bloc se traite par groupes de 3 à 5 questions. Les réponses alimentent 
 
 ### I. Modules
 
-Pour chaque module du catalogue (section 3) — en particulier le relais de notifications, la passerelle WhatsApp, Immich, Paperless et son export quotidien, la copie hors site S3 — poser explicitement la question : « Souhaitez-vous ce module ? » en expliquant en une phrase ce qu'il apporte, puis noter la réponse (oui / non / plus tard) dans le fichier de suivi. Ne pas détailler les prérequis avant d'avoir la réponse ; les questions spécifiques du module ne sont posées qu'en cas de réponse « oui » ou « plus tard ».
+Pour chaque module du catalogue (section 3) — en particulier le relais de notifications, la passerelle WhatsApp, Immich, Paperless et son export quotidien, la copie hors site S3, l'exposition (domaine, BunkerWeb, certificats) — poser explicitement la question : « Souhaitez-vous ce module ? » en expliquant en une phrase ce qu'il apporte, puis noter la réponse (oui / non / plus tard) dans le fichier de suivi. Ne pas détailler les prérequis avant d'avoir la réponse ; les questions spécifiques du module ne sont posées qu'en cas de réponse « oui » ou « plus tard ».
 
 
 ## 3. Catalogue de modules
@@ -424,7 +424,7 @@ Chaque module est décrit par : But ; Composants suggérés ; Prérequis ; Quest
 
 - **But** : accéder aux services depuis l'extérieur sans exposer de port, via un VPN maillé auto-hébergé, avec DNS partagé et certificats wildcard.
 - **Composants suggérés** : VPN maillé auto-hébergé type Headscale ; DNS partagé ; certificats wildcard par DNS-01 ; services « LAN + VPN » seulement.
-- **Prérequis** : nom de domaine ; accès DNS (API) pour DNS-01 ; M3 pour les secrets ; M15 pour le reverse proxy.
+- **Prérequis** : M15 (domaine, DNS, proxy, certificats) ; M3 pour les secrets.
 - **Questions spécifiques** :
   - Quels appareils doivent se connecter à distance (téléphones, ordinateurs) ?
   - Quels services doivent être accessibles à distance, et lesquels restent LAN-only ?
@@ -435,29 +435,47 @@ Chaque module est décrit par : But ; Composants suggérés ; Prérequis ; Quest
   - Le certificat wildcard est valide et renouvelé automatiquement.
   - Aucun port de service n'est exposé directement à Internet (vérification depuis l'extérieur).
 - **Pièges connus** :
-  - Ne pas exposer de port : tout passe par le VPN.
+  - Ne pas exposer de port de service : tout passe par le VPN ; seul le serveur de contrôle du VPN (ou son port) est public, derrière le reverse proxy (M15).
   - Les services « LAN + VPN » seulement, pas « Internet ».
   - Le renouvellement DNS-01 doit être surveillé (une expiration casse l'accès).
 
 ---
 
-### M15 — Reverse proxy / pare-feu applicatif
+### M15 — Exposition : nom de domaine, DNS, reverse proxy / WAF (BunkerWeb) et certificats
 
-- **But** : centraliser l'accès HTTPS aux services, avec filtres LAN-only et une version figée testée.
-- **Composants suggérés** : reverse proxy / pare-feu applicatif ; filtres LAN-only ; version figée testée ; certificats (voir M14).
-- **Prérequis** : M14 ; M3 pour les secrets ; DNS local.
+- **But** : donner une adresse HTTPS propre (`service.exemple.fr`) à chaque service, décider précisément ce qui est **public**, ce qui est **LAN + VPN seulement**, et ce qui n'a pas d'adresse du tout ; un seul point d'entrée filtré, des certificats valides partout, aucun service exposé « par accident ».
+- **Composants suggérés** :
+  - Nom de domaine chez un registraire dont le DNS a une **API** (pour DNS-01 et le DDNS).
+  - Reverse proxy + pare-feu applicatif : **BunkerWeb** (tout-en-un, interface web, ModSecurity, listes de blocage, limitation de débit, filtres par pays) — ou à défaut Nginx Proxy Manager / Caddy / Traefik.
+  - Certificats **Let's Encrypt** : un **wildcard `*.exemple.fr` par DNS-01** pour tous les services privés (ils n'ont alors besoin d'aucun enregistrement DNS public ni de port 80 ouvert), HTTP-01 possible pour les rares services publics.
+  - DNS local (AdGuard Home / Pi-hole) qui répond `*.exemple.fr → IP du reverse proxy` (DNS « split »), et le même domaine poussé aux clients VPN (M14).
+  - DDNS si l'IP publique change.
+- **Prérequis** : M3 (clé API DNS dans le coffre), M14 si accès distant, un conteneur/VM dédié au proxy, isolé.
 - **Questions spécifiques** :
-  - Quels services passent par le reverse proxy et lesquels restent directs ?
-  - Quels filtres LAN-only sont nécessaires ?
-  - Quelle version est figée et pourquoi ?
+  - Avez-vous un nom de domaine ? Chez quel registraire, et son DNS a-t-il une API ? Sinon, en acheter un (prévoir ~10 €/an).
+  - IP publique fixe ou dynamique ? IPv6 actif sur la box ? La box laisse-t-elle rediriger 80/443 ?
+  - Pour **chaque** service : public (qui doit y accéder sans VPN, et pourquoi ?) / LAN + VPN / LAN seulement / aucune adresse ?
+  - Faut-il un accès public pour un tiers (partage de photos, médecin, famille élargie) — ou un lien temporaire suffit-il ?
+  - Filtrage géographique souhaité (ex. pays de résidence seulement) pour les services publics ?
+  - Les clients du LAN utilisent-ils bien le DNS local (téléphones Android avec « DNS privé », navigateurs avec DNS sur HTTPS, PC professionnels imposant leur DNS) ?
 - **Tests d'acceptation** :
-  - Chaque service autorisé est accessible en HTTPS via le proxy ; un service LAN-only est refusé depuis le VPN.
-  - La version figée est celle testée (vérification de la version déployée).
-  - Une mise à jour du proxy est testée avant déploiement.
-- **Pièges connus** :
-  - Version figée testée : ne pas suivre les mises à jour automatiques du proxy sans test.
-  - Les filtres LAN-only doivent être vérifiés depuis l'extérieur, pas seulement depuis le LAN.
-  - Ne pas mettre de secret dans la configuration du proxy (le lire depuis le coffre).
+  - Depuis l'extérieur **sans VPN** (téléphone en 4G/5G) : chaque service public répond en HTTPS avec certificat valide ; chaque service LAN + VPN répond **403** (ou rien) ; une adresse inconnue sur le proxy ferme la connexion.
+  - Depuis le VPN et depuis le LAN : les services LAN + VPN répondent, certificat valide.
+  - Scan des ports de l'IP publique : seuls 80/443 (et le port du VPN s'il en faut un) sont ouverts.
+  - Le renouvellement du wildcard est déclenché à blanc et réussit ; une alerte existe si un certificat expire dans moins de 15 jours.
+  - Aucune clé API ni mot de passe dans la configuration versionnée.
+- **Pièges connus (vécus)** :
+  - **Exposition minimale** : la bonne cible est « zéro service public » sauf nécessité réelle. Même un service « LAN + VPN » doit rester derrière le proxy, et le **serveur de contrôle du VPN** (ex. Headscale) est souvent le seul à devoir être public.
+  - **Filtre LAN-only et « hairpin »** : un client du LAN qui résout le nom vers l'**IP publique** (DNS de la box, DNS sur HTTPS du navigateur, DNS imposé d'un PC pro) revient par la box avec l'IP publique comme source et prend un 403. Autoriser l'IP publique du foyer dans les filtres LAN-only, et la mettre à jour automatiquement avec le DDNS.
+  - **DNS IPv6 de la box** : certaines box annoncent leur propre DNS en IPv6 (RDNSS), que les téléphones interrogent en plus du DNS local ; s'il ne connaît pas les noms privés, les services « disparaissent » aléatoirement. Parade : enregistrements DNS **publics** pointant vers l'**IP privée** du proxy pour les services privés (non joignable d'Internet, mais résolu partout), et le DDNS doit ignorer les IP privées.
+  - **BunkerWeb — version figée** : figer l'image sur une version testée (pas `latest`), garder une copie de la base et du compose avant toute mise à jour.
+  - **BunkerWeb — configuration** : les fichiers de configuration personnalisée sur disque priment sur ceux de la base ; une modification faite directement en base n'est prise en compte qu'après redémarrage du « scheduler ».
+  - **Listes de blocage rechargées périodiquement** : un rechargement (ex. liste Tor horaire) recharge nginx et peut couper les connexions longues (contrôle du VPN, WebSocket) ; n'activer que les listes utiles.
+  - **Serveur par défaut** : refuser (fermeture 444) toute requête sur un nom inconnu et utiliser des pages d'erreur neutres (ne pas révéler le logiciel ni sa version).
+  - **DNS-01** : pendant les premières minutes d'émission du wildcard, le proxy peut servir un certificat auto-signé ; la clé API DNS doit être limitée au strict nécessaire (zone du domaine seulement, droits enregistrements).
+  - **Applications particulières** : WebSocket à activer (consoles web type Cockpit, chat), en-têtes d'origine/`X-Forwarded-Proto` à déclarer côté application ; taille maximale d'envoi à relever pour les applis de documents/photos/coffre ; tester les WebSocket en HTTP/1.1 (un test en HTTP/2 échoue à tort).
+  - **Services publics** : les isoler (VM/conteneur sans accès au LAN en sortie, pare-feu par conteneur), limitation de débit, filtrage par pays, partie administration en LAN/VPN seulement, sandbox systemd.
+  - Toujours **vérifier depuis l'extérieur**, pas seulement depuis le LAN : c'est le seul test qui compte pour l'exposition.
 
 ---
 
